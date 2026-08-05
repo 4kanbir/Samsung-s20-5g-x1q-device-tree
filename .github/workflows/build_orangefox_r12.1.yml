@@ -1,0 +1,133 @@
+name: Build OrangeFox R12.1 (recoveryimage)
+
+# Manual workflow to build OrangeFox R12.1 recoveryimage for device x1q
+# - Uses github-hosted ubuntu-latest runners (best-effort; Android builds may be large)
+# - Syncs OrangeFox fox_12.1 manifest, copies this repo's device tree into the source,
+#   builds recoveryimage and uploads the produced recovery image and logs as artifacts.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+    - name: Checkout device tree repository (this repo)
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        ref: fix/orangefox-r12.1
+
+    - name: Install required packages
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends openjdk-17-jdk git-core gnupg flex bison gperf build-essential \ 
+          zip curl zlib1g-dev libc6-dev libncurses5-dev python3 python-is-python3 ccache bc rsync \
+          libssl-dev libxml2-utils xsltproc file pkg-config make
+        # Ensure python points to python3 for repo tool if not provided by distro
+        if [ ! -e /usr/bin/python ]; then sudo ln -s /usr/bin/python3 /usr/bin/python; fi
+
+    - name: Setup repo tool
+      run: |
+        mkdir -p ~/bin
+        curl -sS https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+        chmod a+x ~/bin/repo
+        echo "::add-path::${HOME}/bin"
+      shell: bash
+
+    - name: Initialize OrangeFox source (fox_12.1)
+      run: |
+        set -eux
+        mkdir -p $HOME/fox_src
+        cd $HOME/fox_src
+        # Use the OrangeFox sync manifest for fox_12.1 (Android 13 / OFRP 12.1)
+        repo init -u https://gitlab.com/OrangeFox/sync.git -b fox_12.1 --depth=1 || repo init -u https://gitlab.com/OrangeFox/sync.git -b fox_12.1
+        # Sync a limited number of jobs to be kind to runner resources
+        repo sync -c -j4 --force-sync --no-clone-bundle --no-tags || repo sync -j2
+      env:
+        PATH: ${{env.HOME}}/bin:${{env.PATH}}
+
+    - name: Copy device tree into source tree
+      run: |
+        set -eux
+        cd $HOME/fox_src
+        mkdir -p device/samsung/x1q
+        # Copy files from checked-out repository (workspace) into the source tree
+        # Exclude .git, .github to avoid nested git repos
+        rsync -av --exclude='.git' --exclude='.github' --exclude='out' $GITHUB_WORKSPACE/ device/samsung/x1q/
+        # Show the copied files for debugging
+        ls -la device/samsung/x1q | sed -n '1,200p'
+      env:
+        GITHUB_WORKSPACE: ${{github.workspace}}
+
+    - name: Configure environment
+      run: |
+        sudo chown -R $USER:$USER $HOME/fox_src || true
+        export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+        echo "JAVA_HOME=$JAVA_HOME"
+
+    - name: Prepare build and start
+      run: |
+        set -eux
+        cd $HOME/fox_src
+        # Increase ulimit for the build
+        ulimit -c unlimited || true
+        export USE_CCACHE=1
+        export CCACHE_DIR=$HOME/.ccache
+        ccache -M 20G || true
+        # Source build env and lunch target
+        . build/envsetup.sh
+        lunch omni_x1q-eng
+        # Start the build and capture logs
+        mka recoveryimage 2>&1 | tee $GITHUB_WORKSPACE/build_recovery.log
+      env:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        PATH: ${{env.HOME}}/bin:${{env.PATH}}
+
+    - name: Locate recovery image
+      id: find_recovery
+      run: |
+        set -eux
+        cd $HOME/fox_src
+        # Common output paths
+        CANDIDATES=(out/target/product/x1q/recovery.img out/target/product/x1q/recovery/recovery.img recovery/recovery.img)
+        for p in "${CANDIDATES[@]}"; do
+          if [ -f "$p" ]; then
+            echo "recovery_path=$p" >> $GITHUB_OUTPUT
+            echo "Found $p"
+            exit 0
+          fi
+        done
+        # try to find any recovery.img under out
+        found=$(find out -type f -name 'recovery*.img' | head -n1 || true)
+        if [ -n "$found" ]; then
+          echo "recovery_path=$found" >> $GITHUB_OUTPUT
+          echo "Found $found"
+          exit 0
+        fi
+        echo "recovery_path=" >> $GITHUB_OUTPUT
+        echo "No recovery image found"
+      shell: bash
+
+    - name: Upload recovery image (if found)
+      if: steps.find_recovery.outputs.recovery_path != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: recovery-image
+        path: ${{ steps.find_recovery.outputs.recovery_path }}
+
+    - name: Upload build logs
+      uses: actions/upload-artifact@v4
+      with:
+        name: build-logs
+        path: |
+          $GITHUB_WORKSPACE/build_recovery.log
+          $HOME/fox_src/build.log || true
+
+    - name: List artifact candidates and disk usage
+      run: |
+        set -eux
+        ls -la $HOME/fox_src/out || true
+        du -sh $HOME/fox_src || true
