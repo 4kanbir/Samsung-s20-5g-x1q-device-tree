@@ -1,0 +1,32 @@
+# Default properties for recovery image (from working TWRP)
+# These properties get packaged into the recovery image's default.prop
+
+ro.product.system.brand=samsung
+ro.product.system.device=x1q
+ro.product.system.manufacturer=samsung
+ro.product.system.model=SM-G981U
+ro.product.system.name=twrp_x1q
+ro.system.product.cpu.abilist=arm64-v8a,armeabi-v7a,armeabi
+ro.system.product.cpu.abilist32=armeabi-v7a,armeabi
+ro.system.product.cpu.abilist64=arm64-v8a
+ro.system.build.date=Mon Oct 17 05:27:23 EEST 2022
+ro.system.build.date.utc=1665973643
+ro.system.build.fingerprint=samsung/twrp_x1q/x1q:11/SP2A.220405.004/afaneh10170527:eng/test-keys
+ro.system.build.id=SP2A.220405.004
+ro.system.build.tags=test-keys
+ro.system.build.type=eng
+ro.system.build.version.incremental=eng.afaneh.20221017.052749
+ro.system.build.version.release=12
+ro.system.build.version.release_or_codename=11
+ro.system.build.version.sdk=32
+
+# minimal set from prop.default
+ro.display.series=Samsung S20 5G
+ro.product.board=kona
+ro.board.platform=kona
+sys.usb.controller=a600000.dwc3
+ro.boot.dynamic_partitions=true
+ro.boot.bootdevice=1d84000.ufshc
+
+# Keep adb enabled in recovery
+persist.sys.usb.config=adb
